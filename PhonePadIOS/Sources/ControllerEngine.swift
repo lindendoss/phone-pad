@@ -246,7 +246,7 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
     @Published var airpodsEnabled: Bool = true { didSet { saveSettings(); syncAirPodsConfigToMac() } }
     @Published var airpodsTelemetryOnly: Bool = false { didSet { saveSettings(); syncAirPodsConfigToMac() } }
     @Published var airpodsChinUpAction: AirPodsKeyAction = .jump { didSet { saveSettings(); syncAirPodsConfigToMac() } }
-    @Published var airpodsChinDownAction: AirPodsKeyAction = .carUse { didSet { saveSettings(); syncAirPodsConfigToMac() } }
+    @Published var airpodsChinDownAction: AirPodsKeyAction = .off { didSet { saveSettings(); syncAirPodsConfigToMac() } }
     @Published var airpodsTiltAction: AirPodsKeyAction = .lookBehind { didSet { saveSettings(); syncAirPodsConfigToMac() } }
     @Published var airpodsTurnMode: AirPodsTurnMode = .driveLook { didSet { saveSettings(); syncAirPodsConfigToMac() } }
     @Published var airpodsNodThreshold: Double = 2.05 { didSet { saveSettings(); syncAirPodsConfigToMac() } }
@@ -942,12 +942,68 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
         }
     }
 
+    private var enterPressStart: TimeInterval = 0
+    private var exitHoldWorkItem: DispatchWorkItem?
+    @Published var exitHoldArmed: Bool = false
+
+    /// Dedicated Enter / Take Over Vehicle (F) button:
+    /// - FOOT mode: immediate F press with >=180ms minimum hold (reliably sits down at boat wheel / enters car!)
+    /// - DRIVE mode: requires deliberate 0.50s hold before firing F so accidental brushes NEVER exit the boat/car!
+    func setVehicleEnterExitButton(down: Bool) {
+        if controlMode == .foot {
+            if down {
+                enterPressStart = ProcessInfo.processInfo.systemUptime
+                hapticInteract()
+                flashBanner("DRIVE / ENTER VEHICLE (F)")
+                logEvent("vehicle_enter_down")
+                setKey("f", down: true)
+            } else {
+                let elapsed = ProcessInfo.processInfo.systemUptime - enterPressStart
+                let remain = max(0.0, 0.18 - elapsed)
+                if remain > 0.005 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + remain) { [weak self] in
+                        self?.setKey("f", down: false)
+                    }
+                } else {
+                    setKey("f", down: false)
+                }
+            }
+        } else {
+            // DRIVE mode: 0.50s hold-to-exit guard prevents accidental standing up while driving!
+            if down {
+                exitHoldWorkItem?.cancel()
+                exitHoldArmed = true
+                hapticLight()
+                flashBanner("HOLD 0.5s TO EXIT VEHICLE…")
+                let item = DispatchWorkItem { [weak self] in
+                    guard let self, self.exitHoldArmed else { return }
+                    self.exitHoldArmed = false
+                    self.hapticJump()
+                    self.flashBanner("EXITING VEHICLE (F)")
+                    self.logEvent("vehicle_exit_confirmed")
+                    self.setKey("f", down: true)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+                        self?.setKey("f", down: false)
+                    }
+                }
+                exitHoldWorkItem = item
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.50, execute: item)
+            } else {
+                if exitHoldArmed {
+                    exitHoldWorkItem?.cancel()
+                    exitHoldWorkItem = nil
+                    exitHoldArmed = false
+                }
+            }
+        }
+    }
+
     func triggerCarInteract() {
         hapticInteract()
-        flashBanner("CAR / USE (F)")
+        flashBanner("DRIVE / ENTER (F)")
         logEvent("car_interact")
         setKey("f", down: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
             self?.setKey("f", down: false)
         }
     }
@@ -1077,7 +1133,7 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
                     }
                 } else {
                     let k = airpodsChinDownAction.rawValue
-                    if k != "off" {
+                    if k != "off" && !(controlMode == .drive && k == "f") {
                         hapticInteract()
                         flashBanner("🎧 NOD · \(airpodsChinDownAction.label)")
                         logEvent("ap_chin_down", extra: ["v": r2(abs(pitchRate)), "src": "ios"])
@@ -1393,8 +1449,9 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
 
     func tapKey(_ name: String) {
         hapticLight()
-        if !transport.sendTapKey(name: name) {
-            sendRaw("K \(name) 1\nK \(name) 0")
+        setKey(name, down: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in
+            self?.setKey(name, down: false)
         }
     }
 
@@ -1538,12 +1595,26 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
         stepSigmaDeltaStick()
     }
 
+    /// Universal Car + Boat Throttle: holds BOTH W (keyboard/Kerosene gas) and LMB (FDS RT boat/car throttle)
+    func setDriveGas(down: Bool) {
+        if down { hapticLight() }
+        setKey("w", down: down)
+        setMouse("l", down: down)
+    }
+
+    /// Universal Car + Boat Brake/Reverse: holds BOTH S (keyboard/Kerosene brake) and RMB (FDS LT reverse)
+    func setDriveBrake(down: Bool) {
+        if down { hapticLight() }
+        setKey("s", down: down)
+        setMouse("r", down: down)
+    }
+
     func updateVerticalSlider(_ value: Double, active: Bool) {
         sliderValue = active ? value : 0.0
         if !active {
             if controlMode == .drive {
-                setKey("o", down: false)
-                setKey("u", down: false)
+                setDriveGas(down: false)
+                setDriveBrake(down: false)
                 setKey("space", down: false)
                 lastGasStep = 0
                 lastBrakeStep = 0
@@ -1552,38 +1623,31 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
         }
         if controlMode == .drive {
             if value > 0.10 {
-                setKey("u", down: false)
+                setDriveBrake(down: false)
                 setKey("space", down: false)
                 lastBrakeStep = 0
                 let step = min(10, max(1, Int(((value - 0.10) / 0.90 * 10.0).rounded(.up))))
-                setKey("o", down: true)
+                setDriveGas(down: true)
                 if step != lastGasStep {
                     lastGasStep = step
-                    let digit = step == 10 ? "0" : "\(step)"
-                    if !transport.sendTapKey(name: digit) {
-                        sendRaw("K \(digit) 1\nK \(digit) 0")
-                    }
                     playTexture(intensity: Float(0.22 + Double(step) * 0.05), sharpness: 0.60)
                 }
             } else if value < -0.10 {
-                setKey("o", down: false)
+                setDriveGas(down: false)
                 lastGasStep = 0
                 let mag = min(1.0, (-value - 0.10) / 0.90)
                 let step = min(9, max(1, Int((mag * 9.0).rounded(.up))))
-                setKey("u", down: true)
+                setDriveBrake(down: true)
                 if step != lastBrakeStep {
                     lastBrakeStep = step
-                    if !transport.sendTapKey(name: "\(step)") {
-                        sendRaw("K \(step) 1\nK \(step) 0")
-                    }
                     playTexture(intensity: Float(0.25 + Double(step) * 0.05), sharpness: 0.35)
                 }
                 let handbrake = value < -0.86
                 if handbrake && !(keyState["space"] ?? false) { hapticJump() }
                 setKey("space", down: handbrake)
             } else {
-                setKey("o", down: false)
-                setKey("u", down: false)
+                setDriveGas(down: false)
+                setDriveBrake(down: false)
                 setKey("space", down: false)
                 lastGasStep = 0
                 lastBrakeStep = 0

@@ -24,34 +24,39 @@ struct ContentView: View {
             VStack(spacing: 6) {
                 topBar
 
-                // PURE EYES-UP TWO-PAD SURFACE (Left 49% Move/Car/Jump | Right 51% Look/Shoot/Jump)
+                // PURE EYES-UP TWO-PAD SURFACE (Left 48% Move/Steer | Right 52% Look/Shoot or Big Drive Pedals!)
                 GeometryReader { geo in
                     let gap: CGFloat = 8
-                    let driveSliderW: CGFloat = (engine.controlMode == .drive) ? 46 : 0
-                    let driveGap: CGFloat = (engine.controlMode == .drive) ? 6 : 0
-                    let usableW = max(200, geo.size.width - gap - driveSliderW - driveGap)
+                    let usableW = max(200, geo.size.width - gap)
                     let leftW = usableW * 0.48
                     let rightW = usableW - leftW
 
                     HStack(spacing: gap) {
-                        // LEFT HALF: Blind corner L2 (Aim/Brake) + Giant Floating Move Stick (Tap = Car/Use, Press Hard = Jump)
+                        // LEFT HALF: Unmistakable DRIVE / ENTER VEHICLE (F) button + AIM + Floating Move/Steer Stick
+                        // (Quick-tap on stick is DISABLED so steering NEVER accidentally exits your boat/car!)
                         VStack(spacing: 6) {
                             HStack(spacing: 6) {
+                                HoldButton(
+                                    title: engine.controlMode == .drive ? "EXIT (HOLD)" : "DRIVE / ENTER",
+                                    subtitle: engine.controlMode == .drive ? "Hold 0.5s · Safe" : "Sit & Drive · F",
+                                    accent: engine.controlMode == .drive ? .red : .green,
+                                    onHaptic: engine.hapticLight
+                                ) { engine.setVehicleEnterExitButton(down: $0) }
+
                                 HoldButton(
                                     title: engine.controlMode == .drive ? "BRAKE" : "AIM",
                                     subtitle: "L2 · Hold",
                                     accent: .cyan,
                                     onHaptic: engine.hapticLight
-                                ) { engine.setMouse("r", down: $0) }
-
-                                HoldButton(
-                                    title: "WHEEL",
-                                    subtitle: "L1 · Hold",
-                                    accent: .pink,
-                                    onHaptic: engine.hapticLight
-                                ) { engine.setKey("tab", down: $0) }
+                                ) {
+                                    if engine.controlMode == .drive {
+                                        engine.setDriveBrake(down: $0)
+                                    } else {
+                                        engine.setMouse("r", down: $0)
+                                    }
+                                }
                             }
-                            .frame(height: 40)
+                            .frame(height: 46)
 
                             FloatingStickPad(
                                 mode: engine.controlMode,
@@ -60,7 +65,7 @@ struct ContentView: View {
                                 speedZone: engine.stickSpeedZone,
                                 magnitude: engine.stickMagnitude,
                                 onStick: { x, y in engine.updateStick(x: x, y: y) },
-                                onQuickTap: { engine.triggerCarInteract() },
+                                onQuickTap: { },
                                 onTouchSample: { nx, ny, r, tol, vel, ts, active in
                                     engine.observeTouchSample(
                                         side: .left, nx: nx, ny: ny, radius: r,
@@ -71,57 +76,55 @@ struct ContentView: View {
                         }
                         .frame(width: leftW)
 
-                        // RIGHT HALF: Blind corner R2 (Shoot/Gas) + Giant 1:1 Look Trackpad (Tap = Shoot, 2xHold = Auto, Press Hard = Jump)
+                        // RIGHT HALF: Blind corner R1/R2 + Full-Height 1:1 Look Trackpad
                         VStack(spacing: 6) {
                             HStack(spacing: 6) {
                                 HoldButton(
-                                    title: "COVER",
-                                    subtitle: "R1 · Hold",
+                                    title: engine.controlMode == .drive ? "HANDBRAKE" : "COVER",
+                                    subtitle: engine.controlMode == .drive ? "Space · Drift" : "R1 · Hold",
                                     accent: .pink,
                                     onHaptic: engine.hapticLight
-                                ) { engine.setKey("q", down: $0) }
+                                ) {
+                                    engine.setKey(engine.controlMode == .drive ? "space" : "q", down: $0)
+                                }
 
                                 HoldButton(
                                     title: engine.controlMode == .drive ? "GAS" : "SHOOT",
-                                    subtitle: "R2 · Hold",
-                                    accent: .cyan,
+                                    subtitle: engine.controlMode == .drive ? "W + RT · Hold" : "R2 · Hold",
+                                    accent: engine.controlMode == .drive ? .green : .cyan,
                                     onHaptic: engine.hapticLight
-                                ) { engine.setMouse("l", down: $0) }
-                            }
-                            .frame(height: 40)
-
-                            HStack(spacing: driveGap) {
-                                LookTouchPad(
-                                    gyroActive: engine.gyroActiveNow,
-                                    gyroClutched: engine.gyroClutched,
-                                    pitch: engine.horizonPitch,
-                                    roll: engine.horizonRoll,
-                                    onTouchState: { engine.setLookPadTouched($0) },
-                                    onGyroClutch: { engine.setGyroClutched($0) },
-                                    onDelta: { dx, dy, dt in engine.addLookDelta(dx: dx, dy: dy, dt: dt) },
-                                    onSingleTap: { engine.tapShoot() },
-                                    onHoldFire: { down in
-                                        if down { engine.hapticShoot() }
-                                        engine.setMouse("l", down: down)
-                                    },
-                                    onTouchSample: { nx, ny, r, tol, vel, ts, active in
-                                        engine.observeTouchSample(
-                                            side: .right, nx: nx, ny: ny, radius: r,
-                                            tolerance: tol, velocity: vel, timestamp: ts, active: active
-                                        )
+                                ) {
+                                    if engine.controlMode == .drive {
+                                        engine.setDriveGas(down: $0)
+                                    } else {
+                                        engine.setMouse("l", down: $0)
                                     }
-                                )
-
-                                if engine.controlMode == .drive {
-                                    VerticalEdgeSlider(
-                                        value: engine.sliderValue,
-                                        onChange: { val, active in engine.updateVerticalSlider(val, active: active) }
-                                    )
-                                    .frame(width: driveSliderW)
                                 }
                             }
+                            .frame(height: 46)
+
+                            LookTouchPad(
+                                gyroActive: engine.gyroActiveNow,
+                                gyroClutched: engine.gyroClutched,
+                                pitch: engine.horizonPitch,
+                                roll: engine.horizonRoll,
+                                onTouchState: { engine.setLookPadTouched($0) },
+                                onGyroClutch: { engine.setGyroClutched($0) },
+                                onDelta: { dx, dy, dt in engine.addLookDelta(dx: dx, dy: dy, dt: dt) },
+                                onSingleTap: { engine.tapShoot() },
+                                onHoldFire: { down in
+                                    if down { engine.hapticShoot() }
+                                    engine.setMouse("l", down: down)
+                                },
+                                onTouchSample: { nx, ny, r, tol, vel, ts, active in
+                                    engine.observeTouchSample(
+                                        side: .right, nx: nx, ny: ny, radius: r,
+                                        tolerance: tol, velocity: vel, timestamp: ts, active: active
+                                    )
+                                }
+                            )
                         }
-                        .frame(width: rightW + driveSliderW + driveGap)
+                        .frame(width: rightW)
                     }
                 }
             }
@@ -210,9 +213,9 @@ struct ContentView: View {
             }
 
             pillButton(
-                engine.controlMode == .drive ? "DRIVE" : "FOOT",
+                engine.controlMode == .drive ? "🚤 DRIVE" : "🚶 FOOT → DRIVE",
                 active: engine.controlMode == .drive,
-                color: .orange
+                color: .green
             ) { engine.toggleControlMode() }
 
             pillButton(
@@ -242,8 +245,7 @@ struct ContentView: View {
             Spacer()
 
             pillButton("View", active: false) { engine.tapKey("v") }
-            pillButton("F4", active: false) { engine.tapKey("f4") }
-            pillButton("F8", active: false) { engine.tapKey("f8") }
+            pillButton("F7", active: false, color: .cyan) { engine.tapKey("f7") }
             pillButton("Pause", active: false) { engine.tapKey("esc") }
         }
         .padding(.horizontal, 8)
@@ -627,7 +629,7 @@ struct FloatingStickPad: View {
 
                 VStack {
                     HStack {
-                        Text(mode == .drive ? "STEER · TAP = EXIT CAR · HOP = HANDBRAKE" : "MOVE · TAP = CAR/USE · HOP PHONE = JUMP")
+                        Text(mode == .drive ? "STEER · SAFE (NO TAP-EXIT) · HOP = HANDBRAKE" : "MOVE · HOLD 'DRIVE / ENTER' TO SIT · HOP = JUMP")
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(.gray)
                         Spacer()

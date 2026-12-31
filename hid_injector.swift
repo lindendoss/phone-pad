@@ -22,7 +22,7 @@ let keyMap: [String: CGKeyCode] = [
     "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
     "tab": 48, "space": 49, "backspace": 51, "esc": 53,
     "shift": 56, "ctrl": 59, "alt": 58, "enter": 36,
-    "f4": 118, "f8": 100,
+    "f4": 118, "f7": 98, "f8": 100,
     "left": 123, "right": 124, "down": 125, "up": 126,
 ]
 

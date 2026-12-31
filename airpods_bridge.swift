@@ -14,7 +14,7 @@ struct AirPodsConfig: Codable {
     var telemetryOnly: Bool = false
     var controlMode: String = "foot"     // "foot" or "drive"
     var chinUpAction: String = "space"   // Jump / Handbrake (Space)
-    var chinDownAction: String = "f"     // Car / Interact (F)
+    var chinDownAction: String = "off"   // Off by default (never accidentally exits boat/car!)
     var tiltAction: String = "c"         // Symmetric Left OR Right ear tilt -> Look Behind (C)
     var turnMode: String = "drive_look"  // "drive_look", "always_look", "cover", "look_behind", "off"
     var nodThreshold: Double = 2.05      // rad/s pitch flick
@@ -228,7 +228,7 @@ final class AirPodsBridge: NSObject, CMHeadphoneMotionManagerDelegate {
                 lastPitchGestureTime = now
                 if pitchRate > 0 {
                     tapKey(config.chinUpAction, eventName: "chin_up", metric: pitchRate)
-                } else {
+                } else if !(config.controlMode == "drive" && config.chinDownAction == "f") {
                     tapKey(config.chinDownAction, eventName: "chin_down", metric: abs(pitchRate))
                 }
             }
