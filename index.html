@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PhonePad">
+<title>PhonePad Ergonomic Controller</title>
+<style>
+  :root {
+    --bg: #0b0d12;
+    --panel: rgba(255,255,255,0.06);
+    --border: rgba(255,255,255,0.14);
+    --accent: #ff4d8d;
+    --cyan: #38bdf8;
+    --orange: #fb923c;
+    --green: #4ade80;
+    --red: #f87171;
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+  }
+  * { box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  }
+  #rotate-prompt {
+    display: none; position: fixed; inset: 0; z-index: 99;
+    background: #0b0d12; align-items: center; justify-content: center;
+    flex-direction: column; text-align: center; padding: 24px;
+  }
+  @media (orientation: portrait) { #rotate-prompt { display: flex; } }
+
+  .shell {
+    display: grid;
+    grid-template-rows: 38px 1fr;
+    height: 100dvh; width: 100vw;
+    padding: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    gap: 6px;
+  }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 0 8px; gap: 5px;
+  }
+  .status { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; }
+  .dot.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .bar-btns { display: flex; gap: 4px; align-items: center; overflow-x: auto; }
+  .pill {
+    background: rgba(255,255,255,0.09); border: 1px solid var(--border);
+    color: var(--text); border-radius: 7px; padding: 5px 8px;
+    font-size: 10.5px; font-weight: 600; white-space: nowrap;
+  }
+  .pill.active { background: rgba(255,77,141,0.34); border-color: var(--accent); color: #fff; }
+  .pill.cyan.active { background: rgba(56,189,248,0.30); border-color: var(--cyan); }
+  .pill.orange.active { background: rgba(251,146,60,0.32); border-color: var(--orange); }
+
+  .main {
+    display: grid;
+    grid-template-columns: 1.08fr 124px 1.24fr;
+    gap: 7px; min-height: 0;
+  }
+  .col { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+  .bumpers { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; height: 48px; }
+  .subrow { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; height: 36px; }
+
+  .btn {
+    display: flex; align-items: center; justify-content: center; flex-direction: column;
+    background: var(--panel); border: 1.5px solid var(--border);
+    border-radius: 12px; color: var(--text); font-weight: 700; font-size: 11px;
+    transition: transform 0.03s, background 0.05s;
+  }
+  .btn.compact { border-radius: 10px; font-size: 10px; }
+  .btn small { font-size: 8.5px; color: var(--muted); font-weight: 500; }
+  .btn.pressed { background: rgba(255,77,141,0.38); border-color: var(--accent); transform: scale(0.95); }
+  .btn.cyan.pressed { background: rgba(56,189,248,0.38); border-color: var(--cyan); }
+  .btn.orange.pressed { background: rgba(251,146,60,0.38); border-color: var(--orange); }
+  .btn.green.pressed { background: rgba(74,222,128,0.35); border-color: var(--green); }
+
+  .pad {
+    flex: 1; position: relative; min-height: 0;
+    background: radial-gradient(circle at center, rgba(255,255,255,0.06), rgba(255,255,255,0.02));
+    border: 1.5px solid var(--border); border-radius: 16px; overflow: hidden;
+  }
+  .pad.gyro-on { border-color: rgba(56,189,248,0.65); }
+  .pad-label {
+    position: absolute; top: 7px; left: 9px; font-size: 9px;
+    letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); pointer-events: none;
+  }
+  .stick-ring {
+    position: absolute; width: 110px; height: 110px; border-radius: 50%;
+    border: 1.5px dashed rgba(255,255,255,0.22);
+    left: 48%; top: 56%; transform: translate(-50%, -50%); pointer-events: none;
+  }
+  .stick-knob {
+    position: absolute; width: 50px; height: 50px; border-radius: 50%;
+    background: radial-gradient(circle at 30% 30%, rgba(255,77,141,0.9), rgba(255,77,141,0.45));
+    border: 2px solid #fff; left: 48%; top: 56%;
+    transform: translate(-50%, -50%); pointer-events: none;
+  }
+  .tilt-bar {
+    position: absolute; bottom: 7px; left: 10px; right: 10px; height: 5px;
+    background: rgba(255,255,255,0.08); border-radius: 99px; overflow: hidden; pointer-events: none;
+    display: none;
+  }
+  .tilt-ind { position: absolute; top: 0; bottom: 0; width: 16%; left: 42%; background: var(--orange); border-radius: 99px; }
+
+  .horizon-card {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 6px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.11);
+    border-radius: 14px; padding: 8px; text-align: center;
+  }
+  .horizon-circle {
+    width: 82px; height: 82px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.16);
+    position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  }
+  .horizon-line { width: 72px; height: 2.5px; background: rgba(255,255,255,0.45); border-radius: 2px; }
+  .horizon-dot { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+
+  .right-work { flex: 1; display: grid; grid-template-columns: 74px 1fr 44px; gap: 6px; min-height: 0; }
+  .arc-col { display: grid; grid-template-rows: repeat(4, 1fr); gap: 6px; min-height: 0; }
+  .arc-1 { margin-left: 8px; }
+  .arc-2 { margin-left: 3px; }
+  .arc-3 { margin-left: 0px; }
+  .arc-4 { margin-left: 5px; }
+
+  .vslider {
+    position: relative; background: var(--panel); border: 1.5px solid var(--border);
+    border-radius: 12px; display: flex; flex-direction: column; justify-content: space-between;
+    align-items: center; padding: 6px 0; font-size: 8.5px; font-weight: 700;
+  }
+  .vthumb {
+    position: absolute; left: 50%; top: 50%; width: 28px; height: 14px;
+    border-radius: 99px; background: rgba(255,255,255,0.35);
+    transform: translate(-50%, -50%); pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="rotate-prompt">
+  <h2>Rotate Phone Horizontally</h2>
+  <p style="color:#9ca3af;max-width:300px">PhonePad is designed for smaller-hand landscape play with 3-axis gyro look and floating thumbstick.</p>
+</div>
+
+<div class="shell">
+  <div class="topbar">
+    <div class="status">
+      <span class="dot" id="dot"></span>
+      <span id="ping-txt">-- ms</span>
+    </div>
+    <div class="bar-btns">
+      <button class="pill orange" id="mode-btn">Mode: FOOT</button>
+      <button class="pill cyan" id="gyro-btn">Gyro: OFF</button>
+      <button class="pill" id="zero-btn">Zero</button>
+      <button class="pill" id="sens-btn">Look: 1.4x</button>
+      <button class="pill" data-tap="m">Map</button>
+      <button class="pill" data-tap="t">Phone</button>
+      <button class="pill" data-tap="f4">F4</button>
+      <button class="pill" data-tap="f8">F8</button>
+      <button class="pill" data-tap="esc">Pause</button>
+    </div>
+  </div>
+
+  <div class="main">
+    <!-- LEFT: Index Triggers + Floating Left Thumbstick + Lower Thumb Sweep -->
+    <div class="col">
+      <div class="bumpers">
+        <div class="btn cyan" id="l2-btn" data-mouse="r">L2 · AIM<small>RMB</small></div>
+        <div class="btn" data-key="tab">L1 · WHEEL<small>Tab</small></div>
+      </div>
+      <div class="pad" id="move-pad">
+        <div class="pad-label" id="move-label">FLOATING STICK · OUTER = SPRINT</div>
+        <div class="stick-ring" id="stick-ring"></div>
+        <div class="stick-knob" id="stick-knob"></div>
+        <div class="tilt-bar" id="tilt-bar"><div class="tilt-ind" id="tilt-ind"></div></div>
+      </div>
+      <div class="subrow">
+        <div class="btn compact" data-key="ctrl">CROUCH<small>Ctrl</small></div>
+        <div class="btn compact" id="sprint-btn" data-key="shift">SPRINT<small>Shift</small></div>
+      </div>
+    </div>
+
+    <!-- CENTER: Live 3-Axis Horizon (No hard-to-reach primary buttons!) -->
+    <div class="col">
+      <div class="horizon-card">
+        <div id="gyro-badge" style="font-size:9px;font-weight:700;color:#9ca3af">GYRO OFF</div>
+        <div class="horizon-circle">
+          <div class="horizon-line" id="horizon-line"></div>
+          <div class="horizon-dot"></div>
+        </div>
+        <div id="horizon-hint" style="font-size:8.5px;color:#9ca3af;line-height:1.25">
+          Tap Gyro for<br>Yaw/Pitch Look
+        </div>
+      </div>
+      <div class="subrow">
+        <div class="btn compact" data-key="g">WALK<small>G</small></div>
+        <div class="btn compact" data-key="z">SPEC<small>Z</small></div>
+      </div>
+    </div>
+
+    <!-- RIGHT: Index Triggers + Curved Thumb-Arc + 1:1 Look Trackpad + Vertical Edge Slider -->
+    <div class="col">
+      <div class="bumpers">
+        <div class="btn" data-key="q">R1 · COVER<small>Q</small></div>
+        <div class="btn cyan" id="r2-btn" data-mouse="l">R2 · SHOOT<small>LMB</small></div>
+      </div>
+      <div class="right-work">
+        <div class="arc-col">
+          <div class="btn compact arc-1" data-key="c">BACK<small>C</small></div>
+          <div class="btn compact arc-2" data-key="r">RELOAD<small>R</small></div>
+          <div class="btn compact orange arc-3" data-key="f">CAR/USE<small>F</small></div>
+          <div class="btn compact green arc-4" id="jump-btn" data-key="space">JUMP<small>Space</small></div>
+        </div>
+        <div class="pad" id="look-pad">
+          <div class="pad-label">LOOK · TAP = SHOOT · 2×HOLD = AUTO</div>
+        </div>
+        <div class="vslider" id="vslider">
+          <span id="vs-top" style="color:var(--green)">UP</span>
+          <div class="vthumb" id="vthumb"></div>
+          <span id="vs-bot" style="color:var(--red)">DN</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const dot = document.getElementById('dot');
+  const pingTxt = document.getElementById('ping-txt');
+  const modeBtn = document.getElementById('mode-btn');
+  const gyroBtn = document.getElementById('gyro-btn');
+  const zeroBtn = document.getElementById('zero-btn');
+  const sensBtn = document.getElementById('sens-btn');
+  const gyroBadge = document.getElementById('gyro-badge');
+  const horizonLine = document.getElementById('horizon-line');
+  const horizonHint = document.getElementById('horizon-hint');
+  const tiltBar = document.getElementById('tilt-bar');
+  const tiltInd = document.getElementById('tilt-ind');
+  const moveLabel = document.getElementById('move-label');
+  const l2Btn = document.getElementById('l2-btn');
+  const r2Btn = document.getElementById('r2-btn');
+  const jumpBtn = document.getElementById('jump-btn');
+  const sprintBtn = document.getElementById('sprint-btn');
+  const vsTop = document.getElementById('vs-top');
+  const vsBot = document.getElementById('vs-bot');
+  const lookPad = document.getElementById('look-pad');
+
+  let controlMode = 'foot'; // 'foot' | 'drive'
+  const gyroModes = ['off', 'touch', 'on', 'aim'];
+  let gyroIdx = 0; // starts OFF until user taps (Safari requires gesture for permission)
+  let motionStarted = false;
+
+  const sensSteps = [0.9, 1.4, 2.0, 2.8];
+  let sensIdx = 1, lookSens = sensSteps[sensIdx];
+
+  let ws = null, reconnectTimer = null;
+  const keyState = Object.create(null);
+  const mouseState = Object.create(null);
+  let pendingDx = 0, pendingDy = 0;
+  let lookPadTouched = false, aimHeld = false;
+
+  function sendRaw(msg) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(msg); }
+  function setKey(k, down) {
+    const v = !!down;
+    if (!!keyState[k] === v) return;
+    keyState[k] = v;
+    sendRaw(`K ${k} ${v ? 1 : 0}`);
+  }
+  function setMouse(b, down) {
+    const v = !!down;
+    if (b === 'r') aimHeld = v;
+    if (!!mouseState[b] === v) return;
+    mouseState[b] = v;
+    sendRaw(`B ${b} ${v ? 1 : 0}`);
+  }
+  function tapKey(k) { sendRaw(`K ${k} 1\nK ${k} 0`); }
+
+  function connect() {
+    clearTimeout(reconnectTimer);
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.onopen = () => { dot.classList.add('ok'); };
+    ws.onclose = () => { dot.classList.remove('ok'); pingTxt.textContent = 'offline'; reconnectTimer = setTimeout(connect, 800); };
+    ws.onmessage = (ev) => {
+      if (typeof ev.data === 'string' && ev.data.startsWith('P ')) {
+        const sent = Number(ev.data.slice(2));
+        if (Number.isFinite(sent)) pingTxt.textContent = `${Math.max(0, Math.round(performance.now() - sent))}ms`;
+      }
+    };
+  }
+  connect();
+  setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(`P ${performance.now().toFixed(1)}`); }, 1500);
+
+  // Flush relative look deltas at 120 Hz
+  setInterval(() => {
+    if (Math.abs(pendingDx) >= 0.45 || Math.abs(pendingDy) >= 0.45) {
+      const dx = Math.round(pendingDx), dy = Math.round(pendingDy);
+      pendingDx -= dx; pendingDy -= dy;
+      if (dx !== 0 || dy !== 0) sendRaw(`M ${dx} ${dy}`);
+    }
+  }, 8);
+
+  // Hold buttons
+  document.querySelectorAll('[data-key]').forEach((el) => {
+    const k = el.dataset.key, active = new Set();
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); el.setPointerCapture(e.pointerId);
+      active.add(e.pointerId); el.classList.add('pressed'); setKey(k, true);
+    });
+    const end = (e) => {
+      if (!active.delete(e.pointerId)) return;
+      if (active.size === 0) { el.classList.remove('pressed'); setKey(k, false); }
+    };
+    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  });
+  document.querySelectorAll('[data-mouse]').forEach((el) => {
+    const b = el.dataset.mouse, active = new Set();
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); el.setPointerCapture(e.pointerId);
+      active.add(e.pointerId); el.classList.add('pressed'); setMouse(b, true);
+    });
+    const end = (e) => {
+      if (!active.delete(e.pointerId)) return;
+      if (active.size === 0) { el.classList.remove('pressed'); setMouse(b, false); }
+    };
+    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  });
+  document.querySelectorAll('[data-tap]').forEach((el) => {
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); el.classList.add('active'); tapKey(el.dataset.tap);
+      setTimeout(() => el.classList.remove('active'), 120);
+    });
+  });
+
+  sensBtn.addEventListener('click', () => {
+    sensIdx = (sensIdx + 1) % sensSteps.length;
+    lookSens = sensSteps[sensIdx];
+    sensBtn.textContent = `Look: ${lookSens}x`;
+  });
+
+  // FOOT <-> DRIVE MODE TOGGLE
+  modeBtn.addEventListener('click', () => {
+    sendRaw('R');
+    controlMode = (controlMode === 'foot') ? 'drive' : 'foot';
+    const isDrive = controlMode === 'drive';
+    modeBtn.textContent = isDrive ? 'Mode: DRIVE' : 'Mode: FOOT';
+    modeBtn.classList.toggle('active', isDrive);
+    l2Btn.innerHTML = isDrive ? 'L2 · BRAKE<small>RMB</small>' : 'L2 · AIM<small>RMB</small>';
+    r2Btn.innerHTML = isDrive ? 'R2 · GAS<small>LMB</small>' : 'R2 · SHOOT<small>LMB</small>';
+    jumpBtn.innerHTML = isDrive ? 'H-BRK<small>Space</small>' : 'JUMP<small>Space</small>';
+    sprintBtn.innerHTML = isDrive ? 'HORN<small>Shift</small>' : 'SPRINT<small>Shift</small>';
+    moveLabel.textContent = isDrive ? 'STEER / BACKUP (OR TILT)' : 'FLOATING STICK · OUTER = SPRINT';
+    vsTop.textContent = isDrive ? 'GAS' : 'UP';
+    vsBot.textContent = isDrive ? 'BRK' : 'DN';
+    tiltBar.style.display = isDrive ? 'block' : 'none';
+    rollZero = lastRawRoll; pitchZero = lastRawPitch;
+  });
+
+  // FLOATING LEFT THUMBSTICK
+  const movePad = document.getElementById('move-pad');
+  const ring = document.getElementById('stick-ring');
+  const knob = document.getElementById('stick-knob');
+  let stickId = null, stickCx = 0, stickCy = 0, stickX = 0, stickY = 0;
+
+  function placeStick(cx, cy, nx, ny) {
+    ring.style.left = `${cx}px`; ring.style.top = `${cy}px`;
+    knob.style.left = `${cx + nx * 44}px`; knob.style.top = `${cy + ny * 44}px`;
+  }
+  function resetStickVisual() {
+    ring.style.left = '48%'; ring.style.top = '56%';
+    knob.style.left = '48%'; knob.style.top = '56%';
+  }
+
+  movePad.addEventListener('pointerdown', (e) => {
+    if (stickId !== null) return;
+    e.preventDefault(); movePad.setPointerCapture(e.pointerId);
+    stickId = e.pointerId;
+    const rect = movePad.getBoundingClientRect();
+    const x = Math.min(Math.max(e.clientX - rect.left, 56), rect.width - 56);
+    const y = Math.min(Math.max(e.clientY - rect.top, 56), rect.height - 56);
+    stickCx = rect.left + x; stickCy = rect.top + y;
+    placeStick(x, y, 0, 0);
+  });
+  movePad.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== stickId) return;
+    const rect = movePad.getBoundingClientRect();
+    const maxR = 48; // Smaller-hand friendly sweep
+    let dx = (e.clientX - stickCx) / maxR;
+    let dy = (e.clientY - stickCy) / maxR;
+    const mag = Math.hypot(dx, dy);
+    if (mag > 1) { dx /= mag; dy /= mag; }
+    stickX = dx; stickY = dy;
+    placeStick(stickCx - rect.left, stickCy - rect.top, dx, dy);
+    if (controlMode === 'foot') setKey('shift', mag > 0.88 && dy < -0.45);
+  });
+  const endStick = (e) => {
+    if (e.pointerId !== stickId) return;
+    stickId = null; stickX = 0; stickY = 0;
+    resetStickVisual();
+    setKey('shift', false);
+  };
+  movePad.addEventListener('pointerup', endStick);
+  movePad.addEventListener('pointercancel', endStick);
+
+  // 3-AXIS GYRO + ACCELEROMETER (World Yaw + Local Pitch Look + Drive Steering Roll)
+  let rollZero = 0, pitchZero = 0, lastRawRoll = 0, lastRawPitch = 0, driveSteerTilt = 0;
+
+  function onDeviceMotion(e) {
+    const acc = e.accelerationIncludingGravity;
+    const rot = e.rotationRate;
+    const ang = (screen.orientation && typeof screen.orientation.angle === 'number')
+      ? screen.orientation.angle
+      : (typeof window.orientation === 'number' ? window.orientation : 90);
+    const sign = (ang === 270 || ang === -90) ? -1 : 1;
+
+    let gx = 0, gy = 0, gz = -9.8;
+    if (acc) {
+      gx = acc.x || 0; gy = acc.y || 0; gz = acc.z || -9.8;
+      const gLen = Math.hypot(gx, gy, gz) || 9.8;
+      const nx = gx / gLen, ny = gy / gLen, nz = gz / gLen;
+
+      // Steering wheel roll (device Y in landscape)
+      lastRawRoll = ny * sign;
+      const rDelta = lastRawRoll - rollZero;
+      if (Math.abs(rDelta) < 0.075) driveSteerTilt = 0;
+      else driveSteerTilt = Math.sign(rDelta) * Math.min(1, (Math.abs(rDelta) - 0.075) / 0.465);
+
+      lastRawPitch = nz;
+      const pVis = Math.max(-1, Math.min(1, (lastRawPitch - pitchZero) * 1.8));
+      horizonLine.style.transform = `translateY(${pVis * 24}px) rotate(${driveSteerTilt * 38}deg)`;
+      tiltInd.style.left = `${42 + driveSteerTilt * 42}%`;
+
+      const mode = gyroModes[gyroIdx];
+      const active = mode === 'on' || (mode === 'touch' && (lookPadTouched || aimHeld)) || (mode === 'aim' && aimHeld);
+      lookPad.classList.toggle('gyro-on', active);
+      gyroBadge.textContent = controlMode === 'drive' ? 'WHEEL TILT' : (active ? 'GYRO LIVE' : `GYRO ${mode.toUpperCase()}`);
+      gyroBadge.style.color = active ? 'var(--cyan)' : 'var(--muted)';
+
+      if (active && rot) {
+        // Safari rotationRate is deg/s (alpha=Z, beta=X, gamma=Y) -> convert to rad/s
+        const deg2rad = Math.PI / 180;
+        const rx = (rot.beta || 0) * deg2rad;
+        const ry = (rot.gamma || 0) * deg2rad;
+        const rz = (rot.alpha || 0) * deg2rad;
+
+        // World-space gravity-projected Yaw (+(r·g) = turning RIGHT looks RIGHT!) + local landscape Pitch (device Y = ry!)
+        const worldYaw = (rx * nx + ry * ny + rz * nz);
+        const pitchSign = (ang === 270 || ang === -90) ? 1 : -1;
+        const localPitch = ry * pitchSign;
+        const yaw = Math.abs(worldYaw) > 0.04 ? worldYaw : 0;
+        const pitch = Math.abs(localPitch) > 0.04 ? localPitch : 0;
+        const scale = controlMode === 'drive' ? 0.65 : 1.0;
+
+        pendingDx += yaw * 6.5 * scale;
+        pendingDy += pitch * 6.0 * scale;
+      }
+    }
+  }
+
+  async function ensureMotionPermission() {
+    if (motionStarted) return true;
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+      try {
+        const perm = await DeviceMotionEvent.requestPermission();
+        if (perm !== 'granted') { alert('Motion permission denied. Make sure you opened via HTTPS.'); return false; }
+      } catch (err) { alert('Motion requires HTTPS: ' + err); return false; }
+    }
+    window.addEventListener('devicemotion', onDeviceMotion);
+    motionStarted = true;
+    return true;
+  }
+
+  gyroBtn.addEventListener('click', async () => {
+    const ok = await ensureMotionPermission();
+    if (!ok) return;
+    gyroIdx = (gyroIdx + 1) % gyroModes.length;
+    const m = gyroModes[gyroIdx];
+    gyroBtn.textContent = `Gyro: ${m.toUpperCase()}`;
+    gyroBtn.classList.toggle('active', m !== 'off');
+    horizonHint.innerHTML = m === 'touch'
+      ? 'Rest thumb on<br>Look Pad = Gyro'
+      : (m === 'on' ? 'Tilt/Turn phone<br>to look around' : (m === 'aim' ? 'Hold L2 Aim<br>for Gyro Aim' : 'Gyro paused'));
+  });
+
+  zeroBtn.addEventListener('click', () => {
+    rollZero = lastRawRoll; pitchZero = lastRawPitch;
+    zeroBtn.classList.add('active');
+    setTimeout(() => zeroBtn.classList.remove('active'), 160);
+  });
+
+  // 60 Hz PWM movement + Drive tilt steering
+  let pwmPhase = 0;
+  setInterval(() => {
+    pwmPhase = (pwmPhase + 1) % 6;
+    const steer = Math.abs(stickX) > 0.14 ? stickX : (controlMode === 'drive' ? driveSteerTilt : 0);
+    setKey('w', stickY < -0.20);
+    setKey('s', stickY > 0.24);
+    const absS = Math.abs(steer);
+    let active = false;
+    if (absS >= 0.78) active = true;
+    else if (absS > 0.13) active = pwmPhase < Math.max(1, Math.round(absS * 6));
+    setKey('a', steer < 0 && active);
+    setKey('d', steer > 0 && active);
+  }, 16);
+
+  // RIGHT 1:1 LOOK TRACKPAD (Single-finger tap = Shoot, Double-tap & hold = Auto-fire)
+  let lookId = null, startX = 0, startY = 0, lastX = 0, lastY = 0, startT = 0, maxMoved = 0, lastTapEnd = 0, holdFire = false;
+  lookPad.addEventListener('pointerdown', (e) => {
+    if (lookId !== null) return;
+    e.preventDefault(); lookPad.setPointerCapture(e.pointerId);
+    lookId = e.pointerId; startX = lastX = e.clientX; startY = lastY = e.clientY;
+    startT = performance.now(); maxMoved = 0; lookPadTouched = true;
+    if ((startT - lastTapEnd) < 280) { holdFire = true; setMouse('l', true); }
+  });
+  lookPad.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== lookId) return;
+    pendingDx += (e.clientX - lastX) * lookSens;
+    pendingDy += (e.clientY - lastY) * lookSens;
+    lastX = e.clientX; lastY = e.clientY;
+    maxMoved = Math.max(maxMoved, Math.hypot(lastX - startX, lastY - startY));
+  });
+  const endLook = (e) => {
+    if (e.pointerId !== lookId) return;
+    const elapsed = performance.now() - startT;
+    lookId = null; lookPadTouched = false;
+    if (holdFire) { holdFire = false; setMouse('l', false); lastTapEnd = 0; return; }
+    if (maxMoved < 11 && elapsed < 240) {
+      lastTapEnd = performance.now();
+      setMouse('l', true);
+      setTimeout(() => setMouse('l', false), 65);
+    }
+  };
+  lookPad.addEventListener('pointerup', endLook);
+  lookPad.addEventListener('pointercancel', endLook);
+
+  // RIGHT-EDGE VERTICAL SLIDER (Gas/Brake/Handbrake in Drive mode, fine vertical pitch in Foot mode)
+  const vslider = document.getElementById('vslider');
+  const vthumb = document.getElementById('vthumb');
+  let vsId = null;
+  function updateVSlider(clientY, active) {
+    if (!active) {
+      vthumb.style.top = '50%'; vthumb.style.background = 'rgba(255,255,255,0.35)';
+      if (controlMode === 'drive') { setMouse('l', false); setMouse('r', false); setKey('space', false); }
+      return;
+    }
+    const r = vslider.getBoundingClientRect();
+    const val = Math.max(-1, Math.min(1, 1 - 2 * ((clientY - r.top) / Math.max(r.height, 1))));
+    vthumb.style.top = `${50 - val * 40}%`;
+    vthumb.style.background = val > 0.14 ? 'var(--green)' : (val < -0.14 ? 'var(--red)' : 'rgba(255,255,255,0.35)');
+    if (controlMode === 'drive') {
+      setMouse('l', val > 0.14);
+      setMouse('r', val < -0.14);
+      setKey('space', val < -0.84);
+    } else {
+      pendingDy -= val * 2.2;
+    }
+  }
+  vslider.addEventListener('pointerdown', (e) => {
+    if (vsId !== null) return;
+    e.preventDefault(); vslider.setPointerCapture(e.pointerId);
+    vsId = e.pointerId; updateVSlider(e.clientY, true);
+  });
+  vslider.addEventListener('pointermove', (e) => { if (e.pointerId === vsId) updateVSlider(e.clientY, true); });
+  const endVS = (e) => { if (e.pointerId === vsId) { vsId = null; updateVSlider(0, false); } };
+  vslider.addEventListener('pointerup', endVS); vslider.addEventListener('pointercancel', endVS);
+
+  document.addEventListener('visibilitychange', () => { if (document.hidden) sendRaw('R'); });
+})();
+</script>
+</body>
+</html>
