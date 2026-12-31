@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Meticulous closed-loop hillclimbing analyzer for PhonePad + AirPods Pro."""
+from __future__ import annotations
 
 import argparse
 import datetime

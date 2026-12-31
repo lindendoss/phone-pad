@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Zero-dependency HTTPS + WebSocket server for PhonePad (iPhone horizontal controller)."""
+from __future__ import annotations
 
 import asyncio
 import base64

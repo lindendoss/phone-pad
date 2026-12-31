@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 cd "$(dirname "$0")"
 
 if [ ! -x ./phone-pad-hid ] || [ hid_injector.swift -nt ./phone-pad-hid ]; then
