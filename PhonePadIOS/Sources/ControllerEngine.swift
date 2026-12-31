@@ -216,8 +216,10 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
     @Published var rollActionDeg: Double = 22.0 { didSet { saveSettings() } }
     @Published var footRollActive: Bool = false
 
-    // Steam-Deck Trackball + Gyro Ratchet Clutch + Game Impact Haptics
+    // Steam-Deck Trackball + Gyro Ratchet Clutch + Leash Stick + Tactile Feel + Game Impact Haptics
     @Published var trackballEnabled: Bool = true { didSet { saveSettings() } }
+    @Published var leashStickEnabled: Bool = true { didSet { saveSettings() } }
+    @Published var tactileStickEnabled: Bool = true { didSet { saveSettings(); if !tactileStickEnabled { updateStickTexture(mag: 0) } } }
     @Published var gyroClutched: Bool = false
     @Published var recoilHapticsEnabled: Bool = true { didSet { saveSettings() } }
     @Published var impactHapticsEnabled: Bool = true { didSet { saveSettings(); syncAirPodsConfigToMac() } }
@@ -301,6 +303,10 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
     private let motionManager = CMMotionManager()
     private let headphoneManager = CMHeadphoneMotionManager()
     private var hapticEngine: CHHapticEngine?
+    private var stickTexturePlayer: CHHapticAdvancedPatternPlayer?
+    private var stickTextureRunning: Bool = false
+    private var inForwardCompassNotch: Bool = false
+    private var lastCompassTickTime: TimeInterval = 0.0
     private let fallbackLight = UIImpactFeedbackGenerator(style: .light)
     private let fallbackMedium = UIImpactFeedbackGenerator(style: .medium)
     private let fallbackHeavy = UIImpactFeedbackGenerator(style: .heavy)
@@ -451,6 +457,8 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
         if d.object(forKey: "pp_invGY") != nil { invertGyroY = d.bool(forKey: "pp_invGY") }
         if d.object(forKey: "pp_invNod") != nil { airpodsInvertNod = d.bool(forKey: "pp_invNod") }
         if d.object(forKey: "pp_trackball") != nil { trackballEnabled = d.bool(forKey: "pp_trackball") }
+        if d.object(forKey: "pp_leashStick") != nil { leashStickEnabled = d.bool(forKey: "pp_leashStick") }
+        if d.object(forKey: "pp_tactileStick") != nil { tactileStickEnabled = d.bool(forKey: "pp_tactileStick") }
         if d.object(forKey: "pp_recoilHap") != nil { recoilHapticsEnabled = d.bool(forKey: "pp_recoilHap") }
         if d.object(forKey: "pp_impOn") != nil { impactHapticsEnabled = d.bool(forKey: "pp_impOn") }
         if d.object(forKey: "pp_impGain") != nil { impactHapticsGain = d.double(forKey: "pp_impGain") }
@@ -486,6 +494,8 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
         d.set(invertGyroY, forKey: "pp_invGY")
         d.set(airpodsInvertNod, forKey: "pp_invNod")
         d.set(trackballEnabled, forKey: "pp_trackball")
+        d.set(leashStickEnabled, forKey: "pp_leashStick")
+        d.set(tactileStickEnabled, forKey: "pp_tactileStick")
         d.set(recoilHapticsEnabled, forKey: "pp_recoilHap")
         d.set(impactHapticsEnabled, forKey: "pp_impOn")
         d.set(impactHapticsGain, forKey: "pp_impGain")
@@ -566,11 +576,69 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
         do {
             let eng = try CHHapticEngine()
-            eng.resetHandler = { [weak eng] in try? eng?.start() }
+            eng.resetHandler = { [weak self] in
+                Task { @MainActor [weak self] in
+                    try? self?.hapticEngine?.start()
+                    self?.stickTexturePlayer = nil
+                    self?.stickTextureRunning = false
+                }
+            }
             try eng.start()
             hapticEngine = eng
         } catch {
             hapticEngine = nil
+        }
+    }
+
+    private func ensureStickTexturePlayer() -> CHHapticAdvancedPatternPlayer? {
+        if let p = stickTexturePlayer { return p }
+        guard let eng = hapticEngine else { return nil }
+        do {
+            let ev = CHHapticEvent(
+                eventType: .hapticContinuous,
+                parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.25),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.22),
+                ],
+                relativeTime: 0,
+                duration: 1.0
+            )
+            let pat = try CHHapticPattern(events: [ev], parameters: [])
+            let player = try eng.makeAdvancedPlayer(with: pat)
+            player.loopEnabled = true
+            stickTexturePlayer = player
+            return player
+        } catch {
+            return nil
+        }
+    }
+
+    /// Continuous subtle velvet stick-pull tension (0 at deadzone -> subtle hum at Walk/Run -> crisp drive at Sprint)
+    private func updateStickTexture(mag: Double) {
+        guard tactileStickEnabled, mag >= 0.14 else {
+            if stickTextureRunning {
+                try? stickTexturePlayer?.stop(atTime: CHHapticTimeImmediate)
+                stickTextureRunning = false
+            }
+            return
+        }
+        guard let player = ensureStickTexturePlayer() else { return }
+        let norm = min(1.0, max(0.0, (mag - 0.14) / 0.86))
+        // Scale relative to pattern's base 0.25 intensity: 0.18..0.95 -> ~0.045..0.24 real motor intensity (subtle, non-fatiguing!)
+        let dynIntensity = Float(0.18 + norm * norm * 0.77)
+        let dynSharpness = Float(0.16 + norm * 0.22)
+        do {
+            if !stickTextureRunning {
+                try player.start(atTime: CHHapticTimeImmediate)
+                stickTextureRunning = true
+            }
+            try player.sendParameters([
+                CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: dynIntensity, relativeTime: 0),
+                CHHapticDynamicParameter(parameterID: .hapticSharpnessControl, value: dynSharpness, relativeTime: 0),
+            ], atTime: CHHapticTimeImmediate)
+        } catch {
+            stickTextureRunning = false
+            stickTexturePlayer = nil
         }
     }
 
@@ -1445,6 +1513,27 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
             sprintLatched = shouldSprint
             setKey("shift", down: shouldSprint)
         }
+
+        // Tactile #2A: Whisper-light "Straight Ahead" (W) compass detent so you feel straight-forward eyes-up!
+        if tactileStickEnabled && mag >= 0.30 && y < -0.20 {
+            let angleDeg = abs(atan2(x, -y) * 180.0 / .pi)
+            if !inForwardCompassNotch && angleDeg <= 7.0 {
+                inForwardCompassNotch = true
+                let now = ProcessInfo.processInfo.systemUptime
+                if (now - lastCompassTickTime) > 0.25 {
+                    lastCompassTickTime = now
+                    playTexture(intensity: 0.24, sharpness: 0.92)
+                }
+            } else if inForwardCompassNotch && angleDeg >= 13.0 {
+                inForwardCompassNotch = false
+            }
+        } else {
+            inForwardCompassNotch = false
+        }
+
+        // Tactile #2B: Continuous velvety stick-pull tension proportional to thumb displacement!
+        updateStickTexture(mag: mag)
+
         // Immediate 0ms edge-response Sigma-Delta step on stick change!
         stepSigmaDeltaStick()
     }
@@ -1554,6 +1643,8 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
         stickMagnitude = 0
         stickSpeedZone = ""
         sliderValue = 0
+        inForwardCompassNotch = false
+        updateStickTexture(mag: 0)
         if !transport.sendReleaseAll() {
             sendRaw("R")
         } else {

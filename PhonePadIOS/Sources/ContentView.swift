@@ -55,6 +55,7 @@ struct ContentView: View {
 
                             FloatingStickPad(
                                 mode: engine.controlMode,
+                                leashEnabled: engine.leashStickEnabled,
                                 tiltSteer: engine.horizonRoll,
                                 speedZone: engine.stickSpeedZone,
                                 magnitude: engine.stickMagnitude,
@@ -482,6 +483,8 @@ struct TuneSheet: View {
                         Slider(value: $engine.lookSensitivity, in: 0.5...3.5, step: 0.1)
                     }
                     Toggle("Trackball Momentum Spin (Swipe & Brake)", isOn: $engine.trackballEnabled)
+                    Toggle("Leash-Tethered Floating Stick (Instant Reverse)", isOn: $engine.leashStickEnabled)
+                    Toggle("Tactile Stick Tension & Straight-Ahead Detent", isOn: $engine.tactileStickEnabled)
                     Toggle("Mechanical Auto-Fire Recoil Haptics", isOn: $engine.recoilHapticsEnabled)
                     VStack(alignment: .leading) {
                         Text(String(format: "Gyro Side-to-Side (Yaw): %.1fx RWS", engine.gyroYawRWS))
@@ -596,6 +599,7 @@ private struct MultiTouchHoldOverlay: UIViewRepresentable {
 
 struct FloatingStickPad: View {
     let mode: ControlMode
+    let leashEnabled: Bool
     let tiltSteer: Double
     let speedZone: String
     let magnitude: Double
@@ -675,6 +679,7 @@ struct FloatingStickPad: View {
                     .position(x: center.x + knobOffset.width, y: center.y + knobOffset.height)
 
                 FloatingStickOverlay(
+                    leashEnabled: leashEnabled,
                     onUpdate: { newAnchor, nx, ny in
                         anchor = newAnchor
                         knobOffset = CGSize(width: nx * 52, height: ny * 52)
@@ -689,24 +694,28 @@ struct FloatingStickPad: View {
 }
 
 private struct FloatingStickOverlay: UIViewRepresentable {
+    let leashEnabled: Bool
     let onUpdate: (CGPoint?, Double, Double) -> Void
     let onQuickTap: () -> Void
     let onTouchSample: (Double, Double, Double, Double, Double, TimeInterval, Bool) -> Void
 
     func makeUIView(context: Context) -> FloatingStickView {
         let v = FloatingStickView()
+        v.leashEnabled = leashEnabled
         v.onUpdate = onUpdate
         v.onQuickTap = onQuickTap
         v.onTouchSample = onTouchSample
         return v
     }
     func updateUIView(_ uiView: FloatingStickView, context: Context) {
+        uiView.leashEnabled = leashEnabled
         uiView.onUpdate = onUpdate
         uiView.onQuickTap = onQuickTap
         uiView.onTouchSample = onTouchSample
     }
 
     final class FloatingStickView: UIView {
+        var leashEnabled: Bool = true
         var onUpdate: ((CGPoint?, Double, Double) -> Void)?
         var onQuickTap: (() -> Void)?
         var onTouchSample: ((Double, Double, Double, Double, Double, TimeInterval, Bool) -> Void)?
@@ -761,14 +770,32 @@ private struct FloatingStickOverlay: UIViewRepresentable {
             guard let t = trackedTouch, touches.contains(t) else { return }
             let coalesced = event?.coalescedTouches(for: t) ?? [t]
             let maxR: CGFloat = 54
+            let margin: CGFloat = 38
             var dx: Double = 0
             var dy: Double = 0
             for ct in coalesced {
                 let p = ct.preciseLocation(in: self)
                 maxMoved = max(maxMoved, hypot(p.x - startLoc.x, p.y - startLoc.y))
                 emitSample(ct, active: true)
-                dx = Double((p.x - origin.x) / maxR)
-                dy = Double((p.y - origin.y) / maxR)
+                var vx = p.x - origin.x
+                var vy = p.y - origin.y
+                let dist = hypot(vx, vy)
+                // Leash-Tethered Floating Origin: drags smoothly behind thumb past 100% radius
+                // so reversing direction responds in ~2mm instead of 30mm!
+                if leashEnabled && dist > maxR {
+                    let nx = vx / dist
+                    let ny = vy / dist
+                    let targetX = p.x - nx * maxR
+                    let targetY = p.y - ny * maxR
+                    origin = CGPoint(
+                        x: min(max(targetX, margin), max(margin, bounds.width - margin)),
+                        y: min(max(targetY, margin), max(margin, bounds.height - margin))
+                    )
+                    vx = p.x - origin.x
+                    vy = p.y - origin.y
+                }
+                dx = Double(vx / maxR)
+                dy = Double(vy / maxR)
             }
             let mag = hypot(dx, dy)
             if mag > 1.0 { dx /= mag; dy /= mag }
