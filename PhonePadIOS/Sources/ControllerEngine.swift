@@ -161,6 +161,9 @@ private struct AirPodsWireConfig: Codable {
     var tiltThresholdDeg: Double
     var turnThresholdDeg: Double
     var lookGain: Double
+    var impactAudioEnabled: Bool
+    var impactAudioSens: Double
+    var impactRedFlashEnabled: Bool
 }
 
 @MainActor
@@ -213,10 +216,15 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
     @Published var rollActionDeg: Double = 22.0 { didSet { saveSettings() } }
     @Published var footRollActive: Bool = false
 
-    // Steam-Deck Trackball + Gyro Ratchet Clutch + Tactile Edge Feedback
+    // Steam-Deck Trackball + Gyro Ratchet Clutch + Game Impact Haptics
     @Published var trackballEnabled: Bool = true { didSet { saveSettings() } }
     @Published var gyroClutched: Bool = false
     @Published var recoilHapticsEnabled: Bool = true { didSet { saveSettings() } }
+    @Published var impactHapticsEnabled: Bool = true { didSet { saveSettings(); syncAirPodsConfigToMac() } }
+    @Published var impactHapticsGain: Double = 1.0 { didSet { saveSettings() } }
+    @Published var impactAudioSens: Double = 1.0 { didSet { saveSettings(); syncAirPodsConfigToMac() } }
+    @Published var impactRedFlashEnabled: Bool = true { didSet { saveSettings(); syncAirPodsConfigToMac() } }
+    @Published var impactFlashAlpha: Double = 0.0
 
     // Eyes-up gesture controls
     @Published var hopJumpEnabled: Bool = true { didSet { saveSettings() } }
@@ -401,6 +409,9 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
                 self.pingMs = Int(rtt.rounded())
             }
         }
+        transport.onHapticImpact = { [weak self] intensity, sharpness, durMs in
+            self?.playGameImpact(intensity: intensity, sharpness: sharpness, durationMs: durMs)
+        }
         setupHaptics()
         startMotion()
         startHeadphoneMotion()
@@ -441,6 +452,10 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
         if d.object(forKey: "pp_invNod") != nil { airpodsInvertNod = d.bool(forKey: "pp_invNod") }
         if d.object(forKey: "pp_trackball") != nil { trackballEnabled = d.bool(forKey: "pp_trackball") }
         if d.object(forKey: "pp_recoilHap") != nil { recoilHapticsEnabled = d.bool(forKey: "pp_recoilHap") }
+        if d.object(forKey: "pp_impOn") != nil { impactHapticsEnabled = d.bool(forKey: "pp_impOn") }
+        if d.object(forKey: "pp_impGain") != nil { impactHapticsGain = d.double(forKey: "pp_impGain") }
+        if d.object(forKey: "pp_impSens") != nil { impactAudioSens = d.double(forKey: "pp_impSens") }
+        if d.object(forKey: "pp_impRed") != nil { impactRedFlashEnabled = d.bool(forKey: "pp_impRed") }
         if let raw = d.string(forKey: "pp_transport"), let pref = TransportPreference(rawValue: raw) {
             transportPreference = pref
         }
@@ -472,6 +487,10 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
         d.set(airpodsInvertNod, forKey: "pp_invNod")
         d.set(trackballEnabled, forKey: "pp_trackball")
         d.set(recoilHapticsEnabled, forKey: "pp_recoilHap")
+        d.set(impactHapticsEnabled, forKey: "pp_impOn")
+        d.set(impactHapticsGain, forKey: "pp_impGain")
+        d.set(impactAudioSens, forKey: "pp_impSens")
+        d.set(impactRedFlashEnabled, forKey: "pp_impRed")
         d.set(transportPreference.rawValue, forKey: "pp_transport")
     }
 
@@ -599,6 +618,70 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
     func hapticShoot() { playTexture(intensity: 0.80, sharpness: 0.95) }
     func hapticReload() { playTexture(intensity: 0.75, sharpness: 0.85, doublePulse: true) }
     func hapticInteract() { playTexture(intensity: 0.60, sharpness: 0.55, doublePulse: true) }
+
+    /// DualSense-style real-time game impact player (punches, bullet hits, crashes, explosions!)
+    func playGameImpact(intensity: Float, sharpness: Float, durationMs: Int) {
+        guard impactHapticsEnabled else { return }
+        let scaled = min(1.0, max(0.15, intensity * Float(impactHapticsGain)))
+
+        // Subtle peripheral red border flash on heavy hits (eyes-up confirmation!)
+        if scaled >= 0.78 && durationMs >= 100 {
+            impactFlashAlpha = min(0.55, Double(scaled) * 0.50)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
+                self?.impactFlashAlpha = 0.0
+            }
+        }
+
+        guard let eng = hapticEngine else {
+            if scaled > 0.7 { fallbackHeavy.impactOccurred() }
+            else if scaled > 0.4 { fallbackMedium.impactOccurred() }
+            else { fallbackLight.impactOccurred() }
+            return
+        }
+        do {
+            var events: [CHHapticEvent] = [
+                CHHapticEvent(
+                    eventType: .hapticTransient,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: scaled),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: sharpness),
+                    ],
+                    relativeTime: 0
+                )
+            ]
+            var curves: [CHHapticParameterCurve] = []
+            if durationMs > 50 {
+                let durSec = min(0.30, max(0.055, Double(durationMs) / 1000.0))
+                events.append(
+                    CHHapticEvent(
+                        eventType: .hapticContinuous,
+                        parameters: [
+                            CHHapticEventParameter(parameterID: .hapticIntensity, value: min(1.0, scaled * 0.88)),
+                            CHHapticEventParameter(parameterID: .hapticSharpness, value: max(0.15, sharpness * 0.55)),
+                        ],
+                        relativeTime: 0.012,
+                        duration: durSec
+                    )
+                )
+                curves.append(
+                    CHHapticParameterCurve(
+                        parameterID: .hapticIntensityControl,
+                        controlPoints: [
+                            .init(relativeTime: 0.012, value: 1.0),
+                            .init(relativeTime: 0.012 + durSec * 0.45, value: 0.55),
+                            .init(relativeTime: 0.012 + durSec, value: 0.0),
+                        ],
+                        relativeTime: 0
+                    )
+                )
+            }
+            let pattern = try CHHapticPattern(events: events, parameterCurves: curves)
+            let player = try eng.makePlayer(with: pattern)
+            try player.start(atTime: 0)
+        } catch {
+            fallbackHeavy.impactOccurred()
+        }
+    }
 
     func flashBanner(_ text: String) {
         bannerEvent = text
@@ -862,7 +945,10 @@ final class ControllerEngine: NSObject, ObservableObject, CMHeadphoneMotionManag
             invertNod: airpodsInvertNod,
             tiltThresholdDeg: airpodsTiltDeg,
             turnThresholdDeg: airpodsTurnDeg,
-            lookGain: airpodsLookGain
+            lookGain: airpodsLookGain,
+            impactAudioEnabled: impactHapticsEnabled,
+            impactAudioSens: impactAudioSens,
+            impactRedFlashEnabled: impactHapticsEnabled && impactRedFlashEnabled
         )
         if let data = try? JSONEncoder().encode(cfg),
            let str = String(data: data, encoding: .utf8) {

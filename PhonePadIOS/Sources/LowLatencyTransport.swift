@@ -43,6 +43,7 @@ final class LowLatencyTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
     }
 
     var onStatusChange: ((ActiveLinkKind, Double?) -> Void)?
+    var onHapticImpact: ((Float, Float, Int) -> Void)?
 
     private let ioQueue = DispatchQueue(label: "phonepad.ll.io", qos: .userInteractive)
 
@@ -168,18 +169,26 @@ final class LowLatencyTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
     private func receiveUDPLoop(conn: NWConnection, slot: UDPSlot) {
         conn.receiveMessage { [weak self] data, _, _, err in
             guard let self else { return }
-            if let data, data.count >= 10, data[0] == 0x50, data[1] == 0x05 {
-                let sentUs = data.subdata(in: 2..<10).withUnsafeBytes { $0.load(as: UInt64.self) }
-                let nowUs = UInt64(ProcessInfo.processInfo.systemUptime * 1_000_000.0)
-                if nowUs >= sentUs {
-                    let rttMs = Double(nowUs - sentUs) / 1000.0
-                    let now = ProcessInfo.processInfo.systemUptime
-                    switch slot {
-                    case .usb:     self.usbRttMs = rttMs; self.usbLastPong = now
-                    case .wifi:    self.wifiRttMs = rttMs; self.wifiLastPong = now
-                    case .bonjour: self.bonjourRttMs = rttMs; self.bonjourLastPong = now
+            if let data, data.count >= 5, data[0] == 0x50 {
+                if data[1] == 0x05 && data.count >= 10 {
+                    let sentUs = data.subdata(in: 2..<10).withUnsafeBytes { $0.load(as: UInt64.self) }
+                    let nowUs = UInt64(ProcessInfo.processInfo.systemUptime * 1_000_000.0)
+                    if nowUs >= sentUs {
+                        let rttMs = Double(nowUs - sentUs) / 1000.0
+                        let now = ProcessInfo.processInfo.systemUptime
+                        switch slot {
+                        case .usb:     self.usbRttMs = rttMs; self.usbLastPong = now
+                        case .wifi:    self.wifiRttMs = rttMs; self.wifiLastPong = now
+                        case .bonjour: self.bonjourRttMs = rttMs; self.bonjourLastPong = now
+                        }
+                        self.evaluateBestLink()
                     }
-                    self.evaluateBestLink()
+                } else if data[1] == 0x06 {
+                    let intensity = Float(data[2]) / 255.0
+                    let sharpness = Float(data[3]) / 255.0
+                    let durMs = Int(data[4])
+                    let cb = self.onHapticImpact
+                    DispatchQueue.main.async { cb?(intensity, sharpness, durMs) }
                 }
             }
             if err == nil {
@@ -425,13 +434,21 @@ final class LowLatencyTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard let data = characteristic.value, data.count >= 10, data[0] == 0x50, data[1] == 0x05 else { return }
-        let sentUs = data.subdata(in: 2..<10).withUnsafeBytes { $0.load(as: UInt64.self) }
-        let nowUs = UInt64(ProcessInfo.processInfo.systemUptime * 1_000_000.0)
-        if nowUs >= sentUs {
-            btRttMs = Double(nowUs - sentUs) / 1000.0
-            btLastPong = ProcessInfo.processInfo.systemUptime
-            evaluateBestLink()
+        guard let data = characteristic.value, data.count >= 5, data[0] == 0x50 else { return }
+        if data[1] == 0x05 && data.count >= 10 {
+            let sentUs = data.subdata(in: 2..<10).withUnsafeBytes { $0.load(as: UInt64.self) }
+            let nowUs = UInt64(ProcessInfo.processInfo.systemUptime * 1_000_000.0)
+            if nowUs >= sentUs {
+                btRttMs = Double(nowUs - sentUs) / 1000.0
+                btLastPong = ProcessInfo.processInfo.systemUptime
+                evaluateBestLink()
+            }
+        } else if data[1] == 0x06 {
+            let intensity = Float(data[2]) / 255.0
+            let sharpness = Float(data[3]) / 255.0
+            let durMs = Int(data[4])
+            let cb = self.onHapticImpact
+            DispatchQueue.main.async { cb?(intensity, sharpness, durMs) }
         }
     }
 }

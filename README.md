@@ -60,7 +60,13 @@ Your hands feel every state transition without ever glancing down:
 - Progressive 10% throttle ratchet ticks on the Drive-mode analog slider
 - Distinct tactile signatures for Jump (deep spring thump), Shoot (metallic snap), Reload (mag click-clack), and Interact
 
-### 6. Built-In Closed-Loop Hillclimbing Engine
+### 6. DualSense-Style Real-Time Game Impact Haptics (Feel Punches, Hits & Crashes!)
+Using native macOS **CoreAudio Process Tap (`CATapDescription`)** + **ScreenCaptureKit** inside [impact_haptics.swift](impact_haptics.swift):
+- **2-Band Adaptive Audio-to-Haptics (~8 ms latency):** Separates 30–125 Hz sub-bass thuds (punches, crashes, explosions) from 450–2500 Hz sharp cracks (bullet hits, gunshots) against a 450 ms rolling background floor so steady radio/music never spams vibrations.
+- **Dedicated "Got Hit" Red Damage-Flash Shockwave:** A tiny 64×36 @ 20 Hz border vignette detector spots GTA's red damage flash and fires a heavy, decaying **CoreHaptics** shockwave (`CHHapticTransient` + `CHHapticContinuous` curve) + subtle peripheral red border pulse on the phone.
+- **Bidirectional Delivery:** Compact 5-byte haptic packets (`[0x50, 0x06, intensity, sharpness, duration]`) fly straight back down the `0.058 ms` USB UDP socket **and** CoreBluetooth BLE Notify.
+
+### 7. Built-In Closed-Loop Hillclimbing Engine
 PhonePad isn't tuned by guesswork — it has a **scientific optimization loop** built in:
 1. Tap **`Cal`** for a 10-second personal hand calibration (resting tremor floor, wrist sweep RWS, and vertical hop-jump G-force).
 2. Tap **`Rec`** to stream **60 Hz full multi-sensor telemetry** (all 6-DOF phone IMU axes, 120–240 Hz coalesced dual-pad thumb-reach heatmaps, edge-clipping %, latency, discrete events, and 30 Hz AirPods head pose) to `recordings/session-*.jsonl`.

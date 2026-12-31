@@ -10,8 +10,8 @@ fi
 # Build signed PhonePadAirPods.app (Mac AirPods Pro IMU + CoreBluetooth BLE Peripheral)
 APP_DIR="./PhonePadAirPods.app"
 APP_BIN="$APP_DIR/Contents/MacOS/PhonePadAirPods"
-if [ ! -x "$APP_BIN" ] || [ airpods_bridge.swift -nt "$APP_BIN" ]; then
-  echo "Building native macOS AirPods Pro + CoreBluetooth BLE bridge..."
+if [ ! -x "$APP_BIN" ] || [ airpods_bridge.swift -nt "$APP_BIN" ] || [ impact_haptics.swift -nt "$APP_BIN" ]; then
+  echo "Building native macOS AirPods Pro + CoreBluetooth BLE + Impact Haptics bridge..."
   mkdir -p "$APP_DIR/Contents/MacOS"
   cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -34,10 +34,12 @@ if [ ! -x "$APP_BIN" ] || [ airpods_bridge.swift -nt "$APP_BIN" ]; then
   <string>PhonePad reads AirPods Pro head motion for hands-free game controls and telemetry.</string>
   <key>NSBluetoothAlwaysUsageDescription</key>
   <string>PhonePad uses Bluetooth Low Energy for wireless controller input from your iPhone.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>PhonePad taps game audio in real time to drive DualSense-style impact haptics on your iPhone.</string>
 </dict>
 </plist>
 PLIST
-  swiftc -O airpods_bridge.swift -o "$APP_BIN"
+  swiftc -O airpods_bridge.swift impact_haptics.swift -o "$APP_BIN"
   SIGN_ID="${PHONEPAD_SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/{print $2; exit}')}"
   codesign --force --sign "${SIGN_ID:--}" "$APP_DIR" 2>/dev/null || codesign --force --sign - "$APP_DIR"
 fi

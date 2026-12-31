@@ -13,6 +13,7 @@ import Foundation
 //   [0x50, 0x03, btn_u8, down_u8]         (4B) Mouse button (0=L, 1=R, 2=M)
 //   [0x50, 0x04]                          (2B) Release all held keys/buttons
 //   [0x50, 0x05, ts_u64_le]              (10B) Microsecond hardware ping (echoed immediately)
+//   [0x50, 0x06, int_u8, shp_u8, dur_u8]  (5B) Mac->iPhone game impact haptic relay!
 
 let keyMap: [String: CGKeyCode] = [
     "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
@@ -242,6 +243,10 @@ udpQueue.async {
 
     var buf = [UInt8](repeating: 0, count: 512)
     var srcAddr = sockaddr_in()
+    var lastPhoneAddr = sockaddr_in()
+    var hasPhoneAddr = false
+    let loopbackAddr = inet_addr("127.0.0.1")
+
     while true {
         var srcLen = socklen_t(MemoryLayout<sockaddr_in>.size)
         let n = withUnsafeMutablePointer(to: &srcAddr) { ptr in
@@ -250,6 +255,13 @@ udpQueue.async {
             }
         }
         guard n >= 2 else { continue }
+
+        // Remember latest remote iPhone UDP address so Mac impact haptics blast straight back!
+        if srcAddr.sin_addr.s_addr != loopbackAddr {
+            lastPhoneAddr = srcAddr
+            hasPhoneAddr = true
+        }
+
         // Fast-path microsecond hardware Ping echo right on the RX thread (< 20us!)
         if buf[0] == 0x50 && buf[1] == 0x05 && n >= 10 {
             _ = withUnsafePointer(to: &srcAddr) { ptr in
@@ -259,6 +271,19 @@ udpQueue.async {
             }
             continue
         }
+
+        // Fast-path Mac -> iPhone Impact Haptic relay ([0x50, 0x06, intensity, sharpness, durMs])
+        if buf[0] == 0x50 && buf[1] == 0x06 && n >= 5 {
+            if hasPhoneAddr {
+                _ = withUnsafePointer(to: &lastPhoneAddr) { ptr in
+                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                        sendto(fd, &buf, 5, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    }
+                }
+            }
+            continue
+        }
+
         hid.postBinaryBatch(Data(buf[0..<n]))
     }
 }

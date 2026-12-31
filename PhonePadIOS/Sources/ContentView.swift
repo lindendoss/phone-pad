@@ -144,7 +144,16 @@ struct ContentView: View {
                 .transition(.opacity)
             }
 
-            // 10-Second Personal Hand Calibration Overlay (Hillclimbing Step 1)
+            // Subtle peripheral red border flash when you take a heavy punch/hit
+            if engine.impactFlashAlpha > 0.01 {
+                RoundedRectangle(cornerRadius: 24)
+                    .stroke(Color.red.opacity(engine.impactFlashAlpha), lineWidth: 10)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .animation(.easeOut(duration: 0.16), value: engine.impactFlashAlpha)
+            }
+
+            // 10-Second Personal Hand Calibration Overlay
             if engine.calibrationStage != .idle {
                 CalibrationOverlay(engine: engine)
             }
@@ -353,6 +362,30 @@ struct TuneSheet: View {
                     Text("Wired USB uses direct binary UDP (:8445) straight into macOS CGEvent (< 0.5 ms). Unplugging fails over automatically to Bluetooth LE (no Wi-Fi needed).")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+                Section("Game Impact Haptics (Punches, Hits & Crashes)") {
+                    Toggle("Feel Game Impacts in Phone", isOn: $engine.impactHapticsEnabled)
+                    if engine.impactHapticsEnabled {
+                        VStack(alignment: .leading) {
+                            Text(String(format: "Impact Strength: %.0f%%", engine.impactHapticsGain * 100))
+                            Slider(value: $engine.impactHapticsGain, in: 0.3...1.5, step: 0.1)
+                        }
+                        VStack(alignment: .leading) {
+                            Text(String(format: "Audio Impact Sensitivity: %.1fx", engine.impactAudioSens))
+                            Slider(value: $engine.impactAudioSens, in: 0.4...2.0, step: 0.1)
+                        }
+                        Toggle("Red Damage-Flash \"Got Hit\" Shockwave", isOn: $engine.impactRedFlashEnabled)
+                        HStack(spacing: 12) {
+                            Button("Test Punch 💥") {
+                                engine.playGameImpact(intensity: 0.95, sharpness: 0.35, durationMs: 110)
+                            }
+                            .buttonStyle(.bordered)
+                            Button("Test Hit / Boom 💣") {
+                                engine.playGameImpact(intensity: 1.0, sharpness: 0.85, durationMs: 165)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
                 }
                 Section("Eyes-Up Phone Gestures") {
                     Toggle("Hop Phone Up & Down to Jump (Space)", isOn: $engine.hopJumpEnabled)

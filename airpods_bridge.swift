@@ -22,9 +22,14 @@ struct AirPodsConfig: Codable {
     var tiltThresholdDeg: Double = 20.0  // deg ear-to-shoulder (symmetric)
     var turnThresholdDeg: Double = 24.0  // deg yaw for symmetric turn actions
     var lookGain: Double = 1.20          // subtle directional head-look scale
+    var impactAudioEnabled: Bool = true
+    var impactAudioSens: Double = 1.0
+    var impactRedFlashEnabled: Bool = true
 }
 
 final class AirPodsBridge: NSObject, CMHeadphoneMotionManagerDelegate {
+    var onConfigUpdate: ((AirPodsConfig) -> Void)?
+
     private let manager = CMHeadphoneMotionManager()
     private var config = AirPodsConfig()
 
@@ -124,6 +129,7 @@ final class AirPodsBridge: NSObject, CMHeadphoneMotionManagerDelegate {
                let newCfg = try? JSONDecoder().decode(AirPodsConfig.self, from: data) {
                 let changedKeys = (config.tiltAction != newCfg.tiltAction) || (config.turnMode != newCfg.turnMode)
                 config = newCfg
+                onConfigUpdate?(newCfg)
                 if !config.enabled || config.telemetryOnly || changedKeys {
                     releaseHeldKeys()
                 }
@@ -320,6 +326,16 @@ final class BLEPeripheralBridge: NSObject, CBPeripheralManagerDelegate {
         }
     }
 
+    func sendImpactToPhone(intensity: UInt8, sharpness: UInt8, durationMs: UInt8) {
+        let pkt = Data([0x50, 0x06, intensity, sharpness, durationMs])
+        // 1) Relay straight through phone-pad-hid UDP socket (0.058ms to wired/Wi-Fi iPhone!)
+        forwardToLocalHID(pkt)
+        // 2) Also push over CoreBluetooth BLE Notify if wireless iPhone is subscribed!
+        if !subscribedCentrals.isEmpty, let tx = txChar {
+            peripheral.updateValue(pkt, for: tx, onSubscribedCentrals: subscribedCentrals)
+        }
+    }
+
     func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
         guard peripheral.state == .poweredOn else {
             fputs("[BLE] State=\(peripheral.state.rawValue)\n", stderr)
@@ -381,8 +397,22 @@ final class BLEPeripheralBridge: NSObject, CBPeripheralManagerDelegate {
     }
 }
 
-let bridge = AirPodsBridge()
-bridge.start()
-let bleBridge = BLEPeripheralBridge()
-bleBridge.start()
-RunLoop.main.run()
+@main
+enum PhonePadBridgeMain {
+    static func main() {
+        let bridge = AirPodsBridge()
+        let bleBridge = BLEPeripheralBridge()
+        let impactEngine = GameImpactEngine { intensity, sharpness, durMs in
+            bleBridge.sendImpactToPhone(intensity: intensity, sharpness: sharpness, durationMs: durMs)
+        }
+        bridge.onConfigUpdate = { cfg in
+            impactEngine.audioEnabled = cfg.impactAudioEnabled
+            impactEngine.audioSensitivity = cfg.impactAudioSens
+            impactEngine.redFlashEnabled = cfg.impactRedFlashEnabled
+        }
+        bridge.start()
+        bleBridge.start()
+        impactEngine.start()
+        RunLoop.main.run()
+    }
+}
