@@ -40,7 +40,9 @@ if [ ! -x "$APP_BIN" ] || [ airpods_bridge.swift -nt "$APP_BIN" ] || [ impact_ha
 </dict>
 </plist>
 PLIST
-  swiftc -O airpods_bridge.swift impact_haptics.swift -o "$APP_BIN"
+  swiftc -O airpods_bridge.swift impact_haptics.swift \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$APP_DIR/Contents/Info.plist" \
+    -o "$APP_BIN"
   SIGN_ID="${PHONEPAD_SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/{print $2; exit}')}"
   codesign --force --sign "${SIGN_ID:--}" "$APP_DIR" 2>/dev/null || codesign --force --sign - "$APP_DIR"
 fi
