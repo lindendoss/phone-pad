@@ -202,20 +202,10 @@ final class GameImpactEngine: NSObject, SCStreamOutput {
         Task {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-                let filter: SCContentFilter
-                if let fdsWin = content.windows.first(where: {
-                    let app = $0.owningApplication?.applicationName ?? ""
-                    let title = $0.title ?? ""
-                    return (app.localizedCaseInsensitiveContains("Florida") || title.localizedCaseInsensitiveContains("Grand Theft") || app.localizedCaseInsensitiveContains("wine")) && $0.frame.width > 400
-                }) {
-                    filter = SCContentFilter(desktopIndependentWindow: fdsWin)
-                    fputs("[ImpactHaptics] Red-Flash Hit Detector locked onto game window (\(fdsWin.owningApplication?.applicationName ?? "Game"))\n", stderr)
-                } else if let display = content.displays.first {
-                    filter = SCContentFilter(display: display, excludingWindows: [])
-                    fputs("[ImpactHaptics] Red-Flash Hit Detector watching main display (64x36 @ 20Hz)\n", stderr)
-                } else {
-                    return
-                }
+                // Always capture the main display at 64x36 @ 20Hz (works fullscreen & windowed, never asserts on offscreen Spaces!)
+                guard let display = content.displays.first else { return }
+                let filter = SCContentFilter(display: display, excludingWindows: [])
+                fputs("[ImpactHaptics] Red-Flash Hit Detector watching main display (64x36 @ 20Hz)\n", stderr)
 
                 let cfg = SCStreamConfiguration()
                 cfg.width = 64
