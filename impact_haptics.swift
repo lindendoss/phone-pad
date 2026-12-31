@@ -74,7 +74,9 @@ final class GameImpactEngine: NSObject, SCStreamOutput {
     }
 
     func start() {
-        startCoreAudioTap()
+        audioQueue.async { [weak self] in
+            self?.startCoreAudioTap()
+        }
         startRedFlashCapture()
     }
 
